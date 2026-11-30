@@ -1,5 +1,9 @@
 
 from django.db import models
+from django.db.models import F
+from django.contrib.postgres.constraints import ExclusionConstraint
+from django.contrib.postgres.fields import DateRangeField, RangeOperators
+
 from common.models import TenantModel
 
 
@@ -130,3 +134,47 @@ class Job(TenantModel):
 
     def __str__(self):
         return self.title
+
+
+# Day 3: Organizational Unit
+
+
+class OrgUnit(TenantModel):
+    code = models.CharField(max_length=20)
+    name = models.CharField(max_length=100)
+    is_active = models.BooleanField(default=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["tenant", "code"],
+                name="unique_org_unit_code_per_tenant"
+            )
+        ]
+
+    def __str__(self):
+        return f"{self.code} - {self.name}"
+
+
+class OrgUnitVersion(TenantModel):
+    org_unit = models.ForeignKey(
+        OrgUnit,
+        on_delete=models.CASCADE,
+        related_name="versions"
+    )
+    name = models.CharField(max_length=100)
+    valid_period = DateRangeField()
+
+    class Meta:
+        constraints = [
+            ExclusionConstraint(
+                name="exclude_overlapping_org_unit_versions",
+                expressions=[
+                    (F("org_unit"), RangeOperators.EQUAL),
+                    ("valid_period", RangeOperators.OVERLAPS),
+                ],
+            )
+        ]
+
+    def __str__(self):
+        return f"{self.org_unit.code} - {self.name}"
