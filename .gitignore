@@ -1,0 +1,12 @@
+@"
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+db.sqlite3
+.env
+*.log
+staticfiles/
+media/
+.vscode/
+"@ | Set-Content .gitignore
