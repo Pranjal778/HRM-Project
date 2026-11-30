@@ -23,4 +23,5 @@ urlpatterns = [
     path('v1/', include('common.urls')),
     path('v1/tenant/', include('tenant.urls')),
     path('v1/org/', include('org.urls')),
+    path('v1/org/', include('org.api.urls')),
 ]
