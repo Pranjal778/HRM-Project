@@ -74,3 +74,29 @@ Open http://127.0.0.1:8000/ in your browser.
 ## Contributors
 
 HRM Group Project Team
+
+
+## Day 2 – Organization Structure and Job Architecture
+
+Implemented the following Django models:
+
+1. LegalEntity
+2. Location
+3. CostCenter
+4. JobFamily
+5. Grade
+6. Job
+
+### Features
+- Unique codes for each model within a tenant.
+- Tenant-based relationships.
+- Foreign key relationships between related models.
+- Active/inactive status for records.
+- Database migrations applied successfully.
+
+### Migration Commands
+
+```bash
+python manage.py makemigrations org
+python manage.py migrate
+```
