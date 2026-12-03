@@ -1,4 +1,3 @@
-
 from datetime import date
 
 from django.db import transaction
@@ -225,6 +224,94 @@ def apply_effective_version(
 
 
 # --------------------------------------------------
+# ORG UNIT PARENT VALIDATION
+# --------------------------------------------------
+
+def validate_org_unit_parent_cycle(
+    org_unit,
+    parent_org_unit_version,
+    tenant_id,
+    effective_from
+):
+    """
+    Validate the parent hierarchy using OrgUnitVersion records.
+
+    OrgUnitVersion.parent_org_unit is a self-referencing
+    ForeignKey to OrgUnitVersion, not OrgUnit.
+    """
+
+    if parent_org_unit_version is None:
+        return
+
+    if parent_org_unit_version.org_unit_id == org_unit.id:
+        raise ValidationError({
+            "parent_org_unit": (
+                "An organizational unit cannot be its own parent."
+            )
+        })
+
+    if parent_org_unit_version.tenant_id != tenant_id:
+        raise ValidationError({
+            "parent_org_unit": (
+                "Parent organizational unit must belong to the same tenant."
+            )
+        })
+
+    visited = {org_unit.id}
+    current_version = parent_org_unit_version
+
+    while current_version is not None:
+
+        current_id = current_version.org_unit_id
+
+        # Detect circular relationships.
+        if current_id in visited:
+            raise ValidationError({
+                "parent_org_unit": (
+                    "Circular organizational hierarchy is not allowed."
+                )
+            })
+
+        visited.add(current_id)
+
+        # Confirm the organizational unit is active and belongs to this tenant.
+        current_org_unit = OrgUnit.objects.filter(
+            id=current_id,
+            tenant_id=tenant_id,
+            is_active=True
+        ).first()
+
+        if current_org_unit is None:
+            raise ValidationError({
+                "parent_org_unit": (
+                    "Parent organizational unit must be active "
+                    "and belong to the same tenant."
+                )
+            })
+
+        # Confirm this ancestor version is valid on the requested date.
+        period = current_version.valid_period
+
+        if (
+            period.lower is None
+            or period.lower > effective_from
+            or (
+                period.upper is not None
+                and effective_from >= period.upper
+            )
+        ):
+            raise ValidationError({
+                "parent_org_unit": (
+                    "Parent organizational hierarchy is not valid "
+                    "for this effective date."
+                )
+            })
+
+        # Follow the version-to-version parent relationship.
+        current_version = current_version.parent_org_unit
+
+
+# --------------------------------------------------
 # ORG UNIT API
 # --------------------------------------------------
 
@@ -263,12 +350,59 @@ class OrgUnitViewSet(TenantScopedViewSet):
         )
         input_serializer.is_valid(raise_exception=True)
 
-        version_data = input_serializer.validated_data
+        version_data = dict(input_serializer.validated_data)
 
         if not version_data:
             raise ValidationError({
                 "error": "Provide at least one version field to update."
             })
+
+        # Resolve the parent OrgUnit ID to its effective OrgUnitVersion.
+        if "parent_org_unit" in version_data:
+
+            parent_id = version_data["parent_org_unit"]
+            parent_org_unit_version = None
+
+            if parent_id is not None:
+
+                parent_org_unit = OrgUnit.objects.filter(
+                    id=parent_id,
+                    tenant_id=tenant_id,
+                    is_active=True
+                ).first()
+
+                if parent_org_unit is None:
+                    raise ValidationError({
+                        "parent_org_unit": (
+                            "Parent organizational unit does not exist, "
+                            "is inactive, or belongs to another tenant."
+                        )
+                    })
+
+                parent_org_unit_version = OrgUnitVersion.objects.filter(
+                    org_unit=parent_org_unit,
+                    tenant_id=tenant_id,
+                    valid_period__contains=effective_from
+                ).first()
+
+                if parent_org_unit_version is None:
+                    raise ValidationError({
+                        "parent_org_unit": (
+                            "Parent organizational unit has no active "
+                            "version for this effective date."
+                        )
+                    })
+
+            # Validate self-parenting and circular hierarchy.
+            validate_org_unit_parent_cycle(
+                org_unit=instance,
+                parent_org_unit_version=parent_org_unit_version,
+                tenant_id=tenant_id,
+                effective_from=effective_from
+            )
+
+            # IMPORTANT: Store the OrgUnitVersion instance, not OrgUnit.
+            version_data["parent_org_unit"] = parent_org_unit_version
 
         result = apply_effective_version(
             instance=instance,
@@ -282,6 +416,7 @@ class OrgUnitViewSet(TenantScopedViewSet):
                 "name",
                 "head_employment_id",
                 "head_position_id",
+                "parent_org_unit",
             ],
         )
 

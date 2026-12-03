@@ -52,11 +52,46 @@ class JobFamilySerializer(serializers.ModelSerializer):
 
 
 class GradeSerializer(serializers.ModelSerializer):
+
+    def validate(self, attrs):
+        band_min = attrs.get(
+            "band_min",
+            getattr(self.instance, "band_min", None)
+        )
+
+        band_mid = attrs.get(
+            "band_mid",
+            getattr(self.instance, "band_mid", None)
+        )
+
+        band_max = attrs.get(
+            "band_max",
+            getattr(self.instance, "band_max", None)
+        )
+
+        if band_min is not None and band_max is not None:
+            if band_min > band_max:
+                raise serializers.ValidationError({
+                    "band_min": "Minimum salary cannot exceed maximum salary."
+                })
+
+        if band_mid is not None:
+            if band_min is not None and band_mid < band_min:
+                raise serializers.ValidationError({
+                    "band_mid": "Midpoint cannot be below minimum salary."
+                })
+
+            if band_max is not None and band_mid > band_max:
+                raise serializers.ValidationError({
+                    "band_mid": "Midpoint cannot exceed maximum salary."
+                })
+
+        return attrs
+
     class Meta:
         model = Grade
         fields = "__all__"
         read_only_fields = ("tenant",)
-
 
 # Organizational Unit Serializers
 
@@ -98,6 +133,11 @@ class PositionSerializer(serializers.ModelSerializer):
 
 class OrgUnitVersionUpdateSerializer(serializers.Serializer):
     name = serializers.CharField(max_length=100, required=False)
+
+    parent_org_unit = serializers.IntegerField(
+        required=False,
+        allow_null=True
+    )
 
     head_employment_id = serializers.UUIDField(
         required=False,

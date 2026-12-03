@@ -99,6 +99,35 @@ class JobFamily(TenantModel):
 class Grade(TenantModel):
     code = models.CharField(max_length=20)
     name = models.CharField(max_length=100)
+
+    rank = models.PositiveIntegerField(default=1)
+
+    currency = models.CharField(
+        max_length=3,
+        default="NPR"
+    )
+
+    band_min = models.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        null=True,
+        blank=True
+    )
+
+    band_mid = models.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        null=True,
+        blank=True
+    )
+
+    band_max = models.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        null=True,
+        blank=True
+    )
+
     is_active = models.BooleanField(default=True)
 
     class Meta:
@@ -106,12 +135,21 @@ class Grade(TenantModel):
             models.UniqueConstraint(
                 fields=["tenant", "code"],
                 name="unique_grade_code_per_tenant"
-            )
+            ),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(band_min__isnull=True)
+                    | models.Q(band_max__isnull=True)
+                    | models.Q(band_min__lte=F("band_max"))
+                ),
+                name="grade_band_min_lte_max"
+            ),
         ]
 
     def __str__(self):
         return self.name
 
+   
 
 class Job(TenantModel):
     code = models.CharField(max_length=20)
@@ -165,6 +203,14 @@ class OrgUnitVersion(TenantModel):
         OrgUnit,
         on_delete=models.CASCADE,
         related_name="versions"
+    )
+
+    parent_org_unit = models.ForeignKey(
+        "self",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="child_versions"
     )
 
     name = models.CharField(max_length=100)
