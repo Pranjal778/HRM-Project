@@ -184,7 +184,6 @@ class PositionVersionUpdateSerializer(serializers.Serializer):
 
     custom = serializers.JSONField(required=False)
 
-
 class PositionCreateSerializer(PositionVersionUpdateSerializer):
     code = serializers.CharField(max_length=20)
     effective_from = serializers.DateField()
@@ -194,4 +193,18 @@ class PositionCreateSerializer(PositionVersionUpdateSerializer):
     location = serializers.IntegerField(required=True)
     grade = serializers.IntegerField(required=True)
     cost_center = serializers.IntegerField(required=True)
+
+    def validate_code(self, value):
+        tenant_id = self.context.get("tenant_id")
+
+        if tenant_id is not None:
+            if Position.objects.filter(
+                tenant_id=tenant_id,
+                code=value
+            ).exists():
+                raise serializers.ValidationError(
+                    "A position with this code already exists for this tenant."
+                )
+
+        return value
 
