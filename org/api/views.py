@@ -455,7 +455,10 @@ class PositionViewSet(TenantScopedViewSet):
         tenant_id = self.get_tenant_id()
 
         input_serializer = PositionCreateSerializer(
-            data=request.data
+            data=request.data,
+            context={
+        "tenant_id": tenant_id
+    }
         )
         input_serializer.is_valid(raise_exception=True)
 

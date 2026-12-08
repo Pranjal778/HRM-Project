@@ -1,12 +1,21 @@
 
-import code
-from unicodedata import name
+from datetime import date, timedelta
 
 from rest_framework import status
 from rest_framework.test import APITestCase
 
 from tenant.models import Tenant
-from org.models import LegalEntity, Grade, OrgUnit
+from org.models import (
+    LegalEntity,
+    Location,
+    CostCenter,
+    JobFamily,
+    Grade,
+    Job,
+    OrgUnit,
+    Position,
+    PositionVersion,
+)
 
 
 class OrganizationAPITestCase(APITestCase):
@@ -24,6 +33,10 @@ class OrganizationAPITestCase(APITestCase):
         self.client.credentials(
             HTTP_X_TENANT_ID=str(self.tenant1.id)
         )
+
+    # --------------------------------------------------
+    # TENANT API TESTS
+    # --------------------------------------------------
 
     def test_tenant_header_is_required(self):
         self.client.credentials()
@@ -65,6 +78,10 @@ class OrganizationAPITestCase(APITestCase):
             "LE001"
         )
 
+    # --------------------------------------------------
+    # LEGAL ENTITY API TESTS
+    # --------------------------------------------------
+
     def test_create_legal_entity(self):
         data = {
             "code": "LE003",
@@ -89,6 +106,10 @@ class OrganizationAPITestCase(APITestCase):
                 code="LE003"
             ).exists()
         )
+
+    # --------------------------------------------------
+    # GRADE API TESTS
+    # --------------------------------------------------
 
     def test_grade_rejects_minimum_greater_than_maximum(self):
         data = {
@@ -191,9 +212,8 @@ class OrganizationAPITestCase(APITestCase):
             ).exists()
         )
 
-
     # --------------------------------------------------
-    # ORG UNIT API TESTS
+    # HELPER METHODS
     # --------------------------------------------------
 
     def create_org_unit(self, code, name):
@@ -207,9 +227,65 @@ class OrganizationAPITestCase(APITestCase):
             format="json"
         )
 
-    def test_org_unit_history(self):
-        # Existing test code
-        pass
+    def create_position_prerequisites(self):
+        legal_entity = LegalEntity.objects.create(
+            tenant=self.tenant1,
+            code="LE-POS",
+            name="Position Test Entity"
+        )
+
+        location = Location.objects.create(
+            tenant=self.tenant1,
+            code="LOC-POS",
+            name="Kathmandu Office",
+            legal_entity=legal_entity
+        )
+
+        job_family = JobFamily.objects.create(
+            tenant=self.tenant1,
+            code="JF-POS",
+            name="Technology"
+        )
+
+        grade = Grade.objects.create(
+            tenant=self.tenant1,
+            code="GR-POS",
+            name="Grade Position"
+        )
+
+        job = Job.objects.create(
+            tenant=self.tenant1,
+            code="JOB-POS",
+            title="Software Developer",
+            job_family=job_family,
+            grade=grade
+        )
+
+        org_unit_response = self.create_org_unit(
+            "OU-POS",
+            "Technology Department"
+        )
+
+        org_unit_id = org_unit_response.data["id"]
+
+        cost_center = CostCenter.objects.create(
+            tenant=self.tenant1,
+            code="CC-POS",
+            name="Technology Cost Center",
+            legal_entity=legal_entity
+        )
+
+        return {
+            "job": job.id,
+            "org_unit": org_unit_id,
+            "location": location.id,
+            "grade": grade.id,
+            "cost_center": cost_center.id,
+        }
+
+    # --------------------------------------------------
+    # ORG UNIT API TESTS
+    # --------------------------------------------------
 
     def test_create_org_unit(self):
         response = self.create_org_unit(
@@ -237,8 +313,6 @@ class OrganizationAPITestCase(APITestCase):
         )
 
         org_unit_id = response.data["id"]
-
-        from datetime import date, timedelta
 
         effective_date = date.today() + timedelta(days=10)
 
@@ -317,8 +391,6 @@ class OrganizationAPITestCase(APITestCase):
 
         org_unit_id = response.data["id"]
 
-        from datetime import date
-
         update_response = self.client.patch(
             f"/v1/org/org-units/{org_unit_id}/",
             {
@@ -339,8 +411,6 @@ class OrganizationAPITestCase(APITestCase):
         )
 
     def test_org_unit_rejects_circular_hierarchy(self):
-        from datetime import date
-
         parent_response = self.create_org_unit(
             "OU006",
             "Parent Department"
@@ -354,7 +424,6 @@ class OrganizationAPITestCase(APITestCase):
         parent_id = parent_response.data["id"]
         child_id = child_response.data["id"]
 
-        # First, assign the parent to the child.
         first_update = self.client.patch(
             f"/v1/org/org-units/{child_id}/",
             {
@@ -369,7 +438,6 @@ class OrganizationAPITestCase(APITestCase):
             status.HTTP_200_OK
         )
 
-        # Now attempt to make the parent a child of its own child.
         second_update = self.client.patch(
             f"/v1/org/org-units/{parent_id}/",
             {
@@ -390,8 +458,6 @@ class OrganizationAPITestCase(APITestCase):
         )
 
     def test_org_unit_allows_valid_parent_relationship(self):
-        from datetime import date
-
         parent_response = self.create_org_unit(
             "OU008",
             "Technology"
@@ -419,3 +485,386 @@ class OrganizationAPITestCase(APITestCase):
             status.HTTP_200_OK
         )
 
+    # --------------------------------------------------
+    # POSITION API TESTS
+    # --------------------------------------------------
+
+    def test_create_position(self):
+        prerequisites = self.create_position_prerequisites()
+
+        data = {
+            "code": "POS001",
+            "effective_from": date.today().isoformat(),
+            **prerequisites,
+            "headcount_budget": 2,
+            "fte_budget": "2.00",
+            "allow_overfill": False,
+            "status": "ACTIVE",
+        }
+
+        response = self.client.post(
+            "/v1/org/positions/",
+            data,
+            format="json"
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_201_CREATED,
+            response.data
+        )
+
+        self.assertTrue(
+            Position.objects.filter(
+                tenant=self.tenant1,
+                code="POS001"
+            ).exists()
+        )
+
+        self.assertEqual(
+            PositionVersion.objects.filter(
+                position_id=response.data["id"]
+            ).count(),
+            1
+        )
+
+    def test_create_position_missing_required_field(self):
+        prerequisites = self.create_position_prerequisites()
+
+        data = {
+            "code": "POS002",
+            "effective_from": date.today().isoformat(),
+            "job": prerequisites["job"],
+            "org_unit": prerequisites["org_unit"],
+            "location": prerequisites["location"],
+            "grade": prerequisites["grade"],
+        }
+
+        response = self.client.post(
+            "/v1/org/positions/",
+            data,
+            format="json"
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_400_BAD_REQUEST
+        )
+
+        self.assertIn("cost_center", response.data)
+
+    def test_create_position_duplicate_code(self):
+        prerequisites = self.create_position_prerequisites()
+
+        data = {
+            "code": "POS003",
+            "effective_from": date.today().isoformat(),
+            **prerequisites,
+            "headcount_budget": 2,
+            "fte_budget": "2.00",
+            "allow_overfill": False,
+            "status": "ACTIVE",
+        }
+
+        first_response = self.client.post(
+            "/v1/org/positions/",
+            data,
+            format="json"
+        )
+
+        self.assertEqual(
+            first_response.status_code,
+            status.HTTP_201_CREATED,
+            first_response.data
+        )
+
+        second_response = self.client.post(
+            "/v1/org/positions/",
+            data,
+            format="json"
+        )
+
+        self.assertEqual(
+            second_response.status_code,
+            status.HTTP_400_BAD_REQUEST
+        )
+
+    def test_same_position_code_allowed_for_different_tenants(self):
+        prerequisites = self.create_position_prerequisites()
+
+        data = {
+            "code": "POS004",
+            "effective_from": date.today().isoformat(),
+            **prerequisites,
+            "headcount_budget": 2,
+            "fte_budget": "2.00",
+            "allow_overfill": False,
+            "status": "ACTIVE",
+        }
+
+        first_response = self.client.post(
+            "/v1/org/positions/",
+            data,
+            format="json"
+        )
+
+        self.assertEqual(
+            first_response.status_code,
+            status.HTTP_201_CREATED,
+            first_response.data
+        )
+
+        self.client.credentials(
+            HTTP_X_TENANT_ID=str(self.tenant2.id)
+        )
+
+        legal_entity = LegalEntity.objects.create(
+            tenant=self.tenant2,
+            code="LE-POS",
+            name="Position Test Entity"
+        )
+
+        location = Location.objects.create(
+            tenant=self.tenant2,
+            code="LOC-POS",
+            name="Kathmandu Office",
+            legal_entity=legal_entity
+        )
+
+        job_family = JobFamily.objects.create(
+            tenant=self.tenant2,
+            code="JF-POS",
+            name="Technology"
+        )
+
+        grade = Grade.objects.create(
+            tenant=self.tenant2,
+            code="GR-POS",
+            name="Grade Position"
+        )
+
+        job = Job.objects.create(
+            tenant=self.tenant2,
+            code="JOB-POS",
+            title="Software Developer",
+            job_family=job_family,
+            grade=grade
+        )
+
+        org_unit_response = self.client.post(
+            "/v1/org/org-units/",
+            {
+                "code": "OU-POS",
+                "name": "Technology Department",
+                "is_active": True
+            },
+            format="json"
+        )
+
+        cost_center = CostCenter.objects.create(
+            tenant=self.tenant2,
+            code="CC-POS",
+            name="Technology Cost Center",
+            legal_entity=legal_entity
+        )
+
+        tenant2_data = {
+            "code": "POS004",
+            "effective_from": date.today().isoformat(),
+            "job": job.id,
+            "org_unit": org_unit_response.data["id"],
+            "location": location.id,
+            "grade": grade.id,
+            "cost_center": cost_center.id,
+            "headcount_budget": 2,
+            "fte_budget": "2.00",
+            "allow_overfill": False,
+            "status": "ACTIVE",
+        }
+
+        second_response = self.client.post(
+            "/v1/org/positions/",
+            tenant2_data,
+            format="json"
+        )
+
+        self.assertEqual(
+            second_response.status_code,
+            status.HTTP_201_CREATED,
+            second_response.data
+        )
+
+    def test_update_position(self):
+        prerequisites = self.create_position_prerequisites()
+
+        data = {
+            "code": "POS005",
+            "effective_from": date.today().isoformat(),
+            **prerequisites,
+            "headcount_budget": 2,
+            "fte_budget": "2.00",
+            "allow_overfill": False,
+            "status": "ACTIVE",
+        }
+
+        create_response = self.client.post(
+            "/v1/org/positions/",
+            data,
+            format="json"
+        )
+
+        self.assertEqual(
+            create_response.status_code,
+            status.HTTP_201_CREATED,
+            create_response.data
+        )
+
+        position_id = create_response.data["id"]
+
+        update_response = self.client.patch(
+            f"/v1/org/positions/{position_id}/",
+            {
+                "effective_from": date.today().isoformat(),
+                "headcount_budget": 3,
+            },
+            format="json"
+        )
+
+        self.assertEqual(
+            update_response.status_code,
+            status.HTTP_200_OK,
+            update_response.data
+        )
+
+    def test_position_history(self):
+        prerequisites = self.create_position_prerequisites()
+
+        data = {
+            "code": "POS006",
+            "effective_from": date.today().isoformat(),
+            **prerequisites,
+            "headcount_budget": 2,
+            "fte_budget": "2.00",
+            "allow_overfill": False,
+            "status": "ACTIVE",
+        }
+
+        create_response = self.client.post(
+            "/v1/org/positions/",
+            data,
+            format="json"
+        )
+
+        self.assertEqual(
+            create_response.status_code,
+            status.HTTP_201_CREATED,
+            create_response.data
+        )
+
+        position_id = create_response.data["id"]
+
+        update_date = date.today() + timedelta(days=10)
+
+        update_response = self.client.patch(
+            f"/v1/org/positions/{position_id}/",
+            {
+                "effective_from": update_date.isoformat(),
+                "headcount_budget": 3,
+            },
+            format="json"
+        )
+
+        self.assertEqual(
+            update_response.status_code,
+            status.HTTP_200_OK,
+            update_response.data
+        )
+
+        history_response = self.client.get(
+            f"/v1/org/positions/{position_id}/history/"
+        )
+
+        self.assertEqual(
+            history_response.status_code,
+            status.HTTP_200_OK
+        )
+
+        self.assertEqual(
+            len(history_response.data),
+            2
+        )
+
+    def test_create_position_invalid_budget(self):
+        prerequisites = self.create_position_prerequisites()
+
+        data = {
+            "code": "POS007",
+            "effective_from": date.today().isoformat(),
+            **prerequisites,
+            "headcount_budget": 0,
+            "fte_budget": "0.00",
+            "allow_overfill": False,
+            "status": "ACTIVE",
+        }
+
+        response = self.client.post(
+            "/v1/org/positions/",
+            data,
+            format="json"
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_400_BAD_REQUEST
+        )
+
+    def test_create_position_with_other_tenant_job(self):
+        prerequisites = self.create_position_prerequisites()
+
+        legal_entity = LegalEntity.objects.create(
+            tenant=self.tenant2,
+            code="LE-OTHER",
+            name="Other Tenant Entity"
+        )
+
+        job_family = JobFamily.objects.create(
+            tenant=self.tenant2,
+            code="JF-OTHER",
+            name="Other Tenant Family"
+        )
+
+        grade = Grade.objects.create(
+            tenant=self.tenant2,
+            code="GR-OTHER",
+            name="Other Tenant Grade"
+        )
+
+        other_job = Job.objects.create(
+            tenant=self.tenant2,
+            code="JOB-OTHER",
+            title="Other Tenant Job",
+            job_family=job_family,
+            grade=grade
+        )
+
+        data = {
+            "code": "POS008",
+            "effective_from": date.today().isoformat(),
+            **prerequisites,
+            "job": other_job.id,
+            "headcount_budget": 2,
+            "fte_budget": "2.00",
+            "allow_overfill": False,
+            "status": "ACTIVE",
+        }
+
+        response = self.client.post(
+            "/v1/org/positions/",
+            data,
+            format="json"
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_400_BAD_REQUEST
+        )
