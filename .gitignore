@@ -1,5 +1,4 @@
-@"
-.venv/
+﻿.venv/
 venv/
 __pycache__/
 *.py[cod]
@@ -9,4 +8,4 @@ db.sqlite3
 staticfiles/
 media/
 .vscode/
-"@ | Set-Content .gitignore
+.pytest_cache/
